@@ -89,15 +89,6 @@ async function uploadSubmission(id){
  if(ins.error){await sb.storage.from("peer-submissions").remove([path]);return toast(ins.error.message)}
  toast("Submission uploaded.");await loadData();await processSubmission(id,file);
 }
-function normalizeTokens(text){return text.toLowerCase().match(/[a-z0-9]+/g)||[]}
-function makeShingles(tokens,size=5){const result=new Set();for(let i=0;i<=tokens.length-size;i++)result.add(tokens.slice(i,i+size).join(" "));return result}
-function compareTexts(a,b){
- const ta=normalizeTokens(a),tb=normalizeTokens(b);if(ta.length<20||tb.length<20)return{score:0,excerpt:""};
- const sa=makeShingles(ta),sb2=makeShingles(tb);let common=0;const shared=[];
- for(const item of sa){if(sb2.has(item)){common++;if(shared.length<8)shared.push(item)}}
- const union=sa.size+sb2.size-common;
- return{score:union?Math.round(10000*common/union)/100:0,excerpt:shared.join(" … ").slice(0,600)};
-}
 async function extractText(blob,filename){
  const ext=filename.split(".").pop().toLowerCase();
  if(ext==="txt")return await blob.text();
@@ -166,16 +157,16 @@ window.viewMyReport=viewMyReport;
 async function loadReports(){
  if(!isAdmin())return;
  const id=$("reportassignment").value;if(!id){$("reports").textContent="Choose an assignment to view reports.";return}
- const q=await sb.from("similarity_reports").select("id,pair_left,pair_right,score,matched_excerpt,algorithm,created_at").eq("assignment_id",id).order("score",{ascending:false});
+ const q=await sb.from("similarity_reports").select("id,pair_left,pair_right,score,created_at").eq("assignment_id",id).order("score",{ascending:false});
  if(q.error){$("reports").textContent=q.error.message;return}
- if(!q.data?.length){$("reports").textContent="No reports yet. Run the whole-group check.";return}
+ if(!q.data?.length){$("reports").textContent="No reports yet. Students need to run their checks first.";return}
  const sub=await sb.from("submissions").select("id,original_name,user_id").eq("assignment_id",id);
  if(sub.error){$("reports").textContent=sub.error.message;return}
  const pids=[...new Set((sub.data||[]).map(s=>s.user_id))];
  const profiles=pids.length?await sb.from("profiles").select("user_id,display_name").in("user_id",pids):{data:[]};
  const map=Object.fromEntries((sub.data||[]).map(s=>[s.id,s]));
  const names=Object.fromEntries((profiles.data||[]).map(p=>[p.user_id,p.display_name]));
- $("reports").innerHTML='<div class="reporttable"><table><thead><tr><th>Submission A</th><th>Submission B</th><th>Similarity</th><th>Matched text sample</th><th>Created</th></tr></thead><tbody>'+
+ $("reports").innerHTML='<div class="reporttable"><table><thead><tr><th>Submission A</th><th>Submission B</th><th>Similarity</th><th>Created</th></tr></thead><tbody>'+
  q.data.map(r=>{const a=map[r.pair_left]||{},b=map[r.pair_right]||{};return '<tr><td>'+esc(names[a.user_id]||"Student")+' · '+esc(a.original_name||"")+'</td><td>'+esc(names[b.user_id]||"Student")+' · '+esc(b.original_name||"")+'</td><td><b>'+Number(r.score).toFixed(1)+'%</b></td><td>'+esc((r.matched_excerpt||"").slice(0,220))+'</td><td>'+new Date(r.created_at).toLocaleString()+'</td></tr>'}).join("")+'</tbody></table></div>';
 }
 sb.auth.onAuthStateChange((_event,session)=>{
