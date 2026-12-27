@@ -1,4 +1,4 @@
-/* PeerSimilarity Checker — private browser-side similarity processing. */
+/* PeerSimilarity Checker — private uploads and server-side similarity processing. */
 const cfg=window.PEER_CONFIG;
 const sb=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_PUBLISHABLE_KEY);
 let mode="signin",user=null,groups=[],assignments=[];
