@@ -107,6 +107,16 @@ async function extractText(blob,filename){
  }
  throw new Error("Unsupported file type: "+ext);
 }
+async function callSimilarity(body){
+ const result=await sb.functions.invoke("peer-similarity",{body});
+ if(result.error){
+  let message=result.error.message||"Similarity request failed.";
+  try{const detail=await result.error.context.json();if(detail.error)message=detail.error}catch{}
+  throw new Error(message);
+ }
+ if(result.data?.error)throw new Error(result.data.error);
+ return result.data;
+}
 async function processSubmission(id,fileOverride=null){
  try{
   let file=fileOverride;
@@ -120,24 +130,21 @@ async function processSubmission(id,fileOverride=null){
   }
   msg("myreports","Extracting text from your submission…");
   const text=await extractText(file,file.name);
-  const result=await sb.functions.invoke("peer-similarity",{body:{action:"submit_text",submission_id:id,text}});
-  if(result.error)throw result.error;
-  if(result.data?.error)throw new Error(result.data.error);
-  renderMyReport(result.data.matches||[],result.data);
+  const data=await callSimilarity({action:"submit_text",submission_id:id,text});
+  renderMyReport(data.matches||[],data);
  }catch(e){msg("myreports",e.message||"Could not run the similarity check.",true)}
 
 }
 async function viewMyReport(id){
  try{
   msg("myreports","Loading your report…");
-  const result=await sb.functions.invoke("peer-similarity",{body:{action:"get_report",submission_id:id}});
-  if(result.error)throw result.error;
-  if(result.data?.error)throw new Error(result.data.error);
-  renderMyReport(result.data.matches||[],null);
+  const data=await callSimilarity({action:"get_report",submission_id:id});
+  renderMyReport(data.matches||[],null);
  }catch(e){msg("myreports",e.message||"Could not load your report.",true)}
 
 }
 function renderMyReport(matches,info){
+ $("myreports").classList.remove("error");
  const pending=info?.pending_count||0;
  let html='';
  if(info){
