@@ -45,7 +45,6 @@ $("assignmentform").onsubmit=async e=>{
  if(error)msg("assignmentmsg",error.message,true);else{msg("assignmentmsg","Assignment created.");e.target.reset();await loadData()}
 };
 $("reportassignment").onchange=loadReports;
-$("runcheck").onclick=runSimilarityCheck;
 $("account").innerHTML='<button class="primary" id="logout" style="display:none">Sign out</button>';
 $("logout").onclick=async()=>{await sb.auth.signOut();location.reload()};
 
@@ -71,7 +70,7 @@ async function loadData(){
  $("assignments").innerHTML=assignments.length?assignments.map(a=>'<div class="item"><div><strong>'+esc(a.title)+'</strong><small>'+esc(groups.find(g=>g.id===a.group_id)?.name||"Group")+' · '+esc(a.description||"")+(a.due_at?" · Due "+new Date(a.due_at).toLocaleString():"")+'</small></div><div><input type="file" id="file-'+a.id+'" accept=".pdf,.docx,.txt"><button class="primary" onclick="uploadSubmission(\''+a.id+'\')">Submit</button></div></div>').join(""):"No assignments available for your groups.";
  const su=await sb.from("submissions").select("id,assignment_id,original_name,status,submitted_at").eq("user_id",user.id).order("submitted_at",{ascending:false});
  if(su.error){$("mysubmissions").textContent=su.error.message;return}
- $("mysubmissions").innerHTML=(su.data||[]).length?su.data.map(s=>'<div class="item"><div><strong>'+esc(s.original_name)+'</strong><small>'+esc(assignments.find(a=>a.id===s.assignment_id)?.title||"Assignment")+' · '+esc(s.status)+' · '+new Date(s.submitted_at).toLocaleString()+'</small></div></div>').join(""):"You have not submitted any work yet.";
+ $("mysubmissions").innerHTML=(su.data||[]).length?su.data.map(s=>'<div class="item"><div><strong>'+esc(s.original_name)+'</strong><small>'+esc(assignments.find(a=>a.id===s.assignment_id)?.title||"Assignment")+' · '+esc(s.status)+' · '+new Date(s.submitted_at).toLocaleString()+'</small></div><div><button type="button" onclick="processSubmission(\\''+s.id+'\\')">Run / refresh check</button><button type="button" onclick="viewMyReport(\\''+s.id+'\\')">View report</button></div></div>').join(""):"You have not submitted any work yet.";
  if(isAdmin()){
   const ag=await sb.from("groups").select("id,name").order("name");
   $("admin_group").innerHTML=(ag.data||[]).map(g=>'<option value="'+g.id+'">'+esc(g.name)+'</option>').join("");
@@ -88,7 +87,7 @@ async function uploadSubmission(id){
  if(up.error)return toast(up.error.message);
  const ins=await sb.from("submissions").insert({assignment_id:id,user_id:user.id,storage_path:path,original_name:file.name});
  if(ins.error){await sb.storage.from("peer-submissions").remove([path]);return toast(ins.error.message)}
- toast("Submission uploaded.");await loadData();
+ toast("Submission uploaded.");await loadData();await processSubmission(id,file);
 }
 function normalizeTokens(text){return text.toLowerCase().match(/[a-z0-9]+/g)||[]}
 function makeShingles(tokens,size=5){const result=new Set();for(let i=0;i<=tokens.length-size;i++)result.add(tokens.slice(i,i+size).join(" "));return result}
@@ -115,51 +114,58 @@ async function extractText(blob,filename){
  }
  throw new Error("Unsupported file type: "+ext);
 }
-async function runSimilarityCheck(){
- if(!isAdmin())return msg("reportmsg","Admin access is required.",true);
- const assignmentId=$("reportassignment").value;if(!assignmentId)return msg("reportmsg","Choose an assignment first.",true);
- const button=$("runcheck"),oldLabel=button.textContent;button.disabled=true;button.textContent="Processing…";
+async function processSubmission(id,fileOverride=null){
+ const button=event?.currentTarget;
+ if(button){button.disabled=true;button.textContent="Processing…"}
  try{
-  msg("reportmsg","Loading submissions…");
-  const {data:rows,error}=await sb.from("submissions").select("id,user_id,storage_path,original_name,status").eq("assignment_id",assignmentId).order("submitted_at",{ascending:true});
-  if(error)throw error;
-  if(!rows||rows.length<2){msg("reportmsg","At least two submissions are required.");return}
-  const MAX_FILES=60;
-  if(rows.length>MAX_FILES){msg("reportmsg","This browser-based checker is limited to "+MAX_FILES+" submissions per assignment per run. This assignment has "+rows.length+".");return}
-  const extracted=[],failures=[];
-  for(let i=0;i<rows.length;i++){
-   const row=rows[i];msg("reportmsg","Reading submission "+(i+1)+" of "+rows.length+": "+row.original_name);
-   try{
-    const {data:file,error:downloadError}=await sb.storage.from("peer-submissions").download(row.storage_path);
-    if(downloadError)throw downloadError;
-    const content=await extractText(file,row.original_name);
-    if(normalizeTokens(content).length<20)failures.push(row.original_name+" (too little extractable text)");
-    else extracted.push({...row,text:content});
-   }catch(err){failures.push(row.original_name+" ("+(err.message||"could not read")+")")}
+  let file=fileOverride;
+  if(!file){
+   const q=await sb.from("submissions").select("storage_path,original_name").eq("id",id).single();
+   if(q.error)throw q.error;
+   const d=await sb.storage.from("peer-submissions").download(q.data.storage_path);
+   if(d.error)throw d.error;
+   file=d.data;
+   file.name=q.data.original_name;
   }
-  if(extracted.length<2){msg("reportmsg","Fewer than two readable submissions were found. Existing reports were left unchanged. "+failures.slice(0,3).join("; "),true);return}
-  const comparisons=[],total=extracted.length*(extracted.length-1)/2;let done=0;
-  for(let i=0;i<extracted.length;i++){
-   for(let j=i+1;j<extracted.length;j++){
-    const result=compareTexts(extracted[i].text,extracted[j].text);
-    comparisons.push({assignment_id:assignmentId,pair_left:extracted[i].id,pair_right:extracted[j].id,score:result.score,matched_excerpt:result.excerpt,algorithm:"browser-token-shingle-jaccard-v1"});
-    done++;
-   }
-   msg("reportmsg","Comparing submissions: "+done+" of "+total+" pairs…");
-  }
-  // Replace old reports only after extraction and comparison have completed.
-  const del=await sb.from("similarity_reports").delete().eq("assignment_id",assignmentId);
-  if(del.error)throw del.error;
-  for(let start=0;start<comparisons.length;start+=100){
-   const ins=await sb.from("similarity_reports").insert(comparisons.slice(start,start+100));
-   if(ins.error)throw ins.error;
-  }
-  await loadReports();
-  const skipped=failures.length?" "+failures.length+" file(s) could not be fully checked.":"";
-  msg("reportmsg","Complete: "+comparisons.length+" pair comparisons from "+extracted.length+" readable submissions."+skipped+" Scores are indicators, not proof.");
- }catch(e){msg("reportmsg",e.message||"The similarity check failed.",true)}
- finally{button.disabled=false;button.textContent=oldLabel}
+  msg("myreports","Extracting text from your submission…");
+  const text=await extractText(file,file.name);
+  const result=await sb.functions.invoke("peer-similarity",{body:{action:"submit_text",submission_id:id,text}});
+  if(result.error)throw result.error;
+  if(result.data?.error)throw new Error(result.data.error);
+  renderMyReport(result.data.matches||[],result.data);
+ }catch(e){msg("myreports",e.message||"Could not run the similarity check.",true)}
+ finally{if(button){button.disabled=false;button.textContent="Run / refresh check"}}
 }
+async function viewMyReport(id){
+ const button=event?.currentTarget;if(button){button.disabled=true;button.textContent="Loading…"}
+ try{
+  msg("myreports","Loading your report…");
+  const result=await sb.functions.invoke("peer-similarity",{body:{action:"get_report",submission_id:id}});
+  if(result.error)throw result.error;
+  if(result.data?.error)throw new Error(result.data.error);
+  renderMyReport(result.data.matches||[],null);
+ }catch(e){msg("myreports",e.message||"Could not load your report.",true)}
+ finally{if(button){button.disabled=false;button.textContent="View report"}}
+}
+function renderMyReport(matches,info){
+ const pending=info?.pending_count||0;
+ let html='';
+ if(info){
+  html+='<p class="muted">'+esc(info.message||"Comparison complete.")+' Checked '+Number(info.checked_count||0)+' of '+Number(info.total_count||0)+' other submissions.</p>';
+ }
+ if(!matches.length){
+  html+='<p>No measurable overlap found in the submissions checked so far.</p>';
+ }else{
+  html+='<div class="reporttable"><table><thead><tr><th>Other submission</th><th>Submitted by</th><th>Similarity</th></tr></thead><tbody>';
+  html+=matches.map(m=>'<tr><td>'+esc(m.peer_file||"Submission")+'</td><td>'+esc(m.peer_name||"Student")+'</td><td><b>'+Number(m.similarity||0).toFixed(1)+'%</b></td></tr>').join("");
+  html+='</tbody></table></div>';
+ }
+ if(pending)html+='<p class="muted">'+pending+' submission(s) have not been processed yet. Their work will be included after those students run their checks.</p>';
+ html+='<p class="muted">Similarity scores are screening indicators, not proof of copying. Original files are never shared in this report.</p>';
+ $("myreports").innerHTML=html;
+}
+window.processSubmission=processSubmission;
+window.viewMyReport=viewMyReport;
 async function loadReports(){
  if(!isAdmin())return;
  const id=$("reportassignment").value;if(!id){$("reports").textContent="Choose an assignment to view reports.";return}
