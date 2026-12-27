@@ -167,7 +167,7 @@ async function loadReports(){
  const map=Object.fromEntries((sub.data||[]).map(s=>[s.id,s]));
  const names=Object.fromEntries((profiles.data||[]).map(p=>[p.user_id,p.display_name]));
  $("reports").innerHTML='<div class="reporttable"><table><thead><tr><th>Submission A</th><th>Submission B</th><th>Similarity</th><th>Created</th></tr></thead><tbody>'+
- q.data.map(r=>{const a=map[r.pair_left]||{},b=map[r.pair_right]||{};return '<tr><td>'+esc(names[a.user_id]||"Student")+' · '+esc(a.original_name||"")+'</td><td>'+esc(names[b.user_id]||"Student")+' · '+esc(b.original_name||"")+'</td><td><b>'+Number(r.score).toFixed(1)+'%</b></td><td>'+esc((r.matched_excerpt||"").slice(0,220))+'</td><td>'+new Date(r.created_at).toLocaleString()+'</td></tr>'}).join("")+'</tbody></table></div>';
+ q.data.map(r=>{const a=map[r.pair_left]||{},b=map[r.pair_right]||{};return '<tr><td>'+esc(names[a.user_id]||"Student")+' · '+esc(a.original_name||"")+'</td><td>'+esc(names[b.user_id]||"Student")+' · '+esc(b.original_name||"")+'</td><td><b>'+Number(r.score).toFixed(1)+'%</b></td><td>'+new Date(r.created_at).toLocaleString()+'</td></tr>'}).join("")+'</tbody></table></div>';
 }
 sb.auth.onAuthStateChange((_event,session)=>{
  if(session)boot();
