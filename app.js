@@ -115,8 +115,6 @@ async function extractText(blob,filename){
  throw new Error("Unsupported file type: "+ext);
 }
 async function processSubmission(id,fileOverride=null){
- const button=event?.currentTarget;
- if(button){button.disabled=true;button.textContent="Processing…"}
  try{
   let file=fileOverride;
   if(!file){
@@ -134,10 +132,9 @@ async function processSubmission(id,fileOverride=null){
   if(result.data?.error)throw new Error(result.data.error);
   renderMyReport(result.data.matches||[],result.data);
  }catch(e){msg("myreports",e.message||"Could not run the similarity check.",true)}
- finally{if(button){button.disabled=false;button.textContent="Run / refresh check"}}
+
 }
 async function viewMyReport(id){
- const button=event?.currentTarget;if(button){button.disabled=true;button.textContent="Loading…"}
  try{
   msg("myreports","Loading your report…");
   const result=await sb.functions.invoke("peer-similarity",{body:{action:"get_report",submission_id:id}});
@@ -145,7 +142,7 @@ async function viewMyReport(id){
   if(result.data?.error)throw new Error(result.data.error);
   renderMyReport(result.data.matches||[],null);
  }catch(e){msg("myreports",e.message||"Could not load your report.",true)}
- finally{if(button){button.disabled=false;button.textContent="View report"}}
+
 }
 function renderMyReport(matches,info){
  const pending=info?.pending_count||0;
